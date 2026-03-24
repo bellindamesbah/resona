@@ -1,0 +1,26 @@
+[project]
+name = "resona-backend"
+version = "0.1.0"
+description = "Resona - Open source AI research assistant backend"
+authors = [
+    {name = "Bellinda MESBAH", email = "bellinda.mesbah@gmail.com"}
+]
+license = {text = "Apache-2.0"}
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "sqlalchemy",
+    "aiosqlite",
+    "ollama",
+    "arxiv",
+    "httpx",
+    "pymupdf",
+    "pydantic-settings",
+    "python-multipart",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
