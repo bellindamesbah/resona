@@ -20,6 +20,12 @@ out/
 .env
 .env.local
 .env.*.local
+!.env.example
+.resona-runtime.json
+**/.resona-runtime.json
+
+# Offline session transcripts + full project snapshots (open in your editor 
+results/
 
 # IDE
 .idea/
@@ -34,7 +40,18 @@ Thumbs.db
 
 # Database
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
+
+# Test caches
+.pytest_cache/
+backend/.pytest_cache/
+
+# Content-addressed library files
+data/
+backend/data/
+backend/tests/.tmp-library/
 
 # Build artifacts
 poetry.lock

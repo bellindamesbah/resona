@@ -1,9 +1,12 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import {
   Table,
   TableBody,
@@ -13,77 +16,81 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Textarea } from "@/components/ui/textarea";
-import {
   Search,
-  Filter,
   FileDown,
   Upload,
   ExternalLink,
-  Trash2,
-  MessageSquarePlus,
-  X,
+  Link2,
+  Loader2,
+  Telescope,
+  RefreshCw,
+  Wand2,
 } from "lucide-react";
-import { api } from "@/lib/api";
-import type { Annotation, Paper } from "@/types";
+import { ApiError, api } from "@/lib/api";
+import type { Paper, ResearchProgress, SearchHit } from "@/types";
 import * as XLSX from "xlsx";
-
-const HIGHLIGHT_COLORS = [
-  { value: "yellow", label: "Definition", className: "bg-yellow-100 text-yellow-800 border-yellow-300" },
-  { value: "blue", label: "Math", className: "bg-blue-100 text-blue-800 border-blue-300" },
-  { value: "green", label: "Benchmark", className: "bg-green-100 text-green-800 border-green-300" },
-  { value: "red", label: "Open Problem", className: "bg-red-100 text-red-800 border-red-300" },
-] as const;
 
 interface ResultsViewProps {
   projectId: number | null;
+  progress?: ResearchProgress | null;
 }
 
-export function ResultsView({ projectId }: ResultsViewProps) {
+export function ResultsView({ projectId, progress }: ResultsViewProps) {
+  const router = useRouter();
   const [papers, setPapers] = useState<Paper[]>([]);
+  const [papersLoading, setPapersLoading] = useState(false);
+  const [papersError, setPapersError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [hits, setHits] = useState<SearchHit[]>([]);
   const [sourceFilter, setSourceFilter] = useState<string>("all");
-  const [selectedPaper, setSelectedPaper] = useState<Paper | null>(null);
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [newAnnotation, setNewAnnotation] = useState<{
-    text: string;
-    tag: string;
-    comment: string;
-    highlight_color: "yellow" | "blue" | "green" | "red";
-  }>({ text: "", tag: "", comment: "", highlight_color: "yellow" });
+  const [importUrl, setImportUrl] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const loadPapers = useCallback(async () => {
     if (!projectId) return;
+    setPapersLoading(true);
+    setPapersError(null);
     try {
       const data = await api.papers.list(projectId);
       setPapers(data);
-    } catch {
-      /* empty */
+    } catch (e) {
+      const msg =
+        e instanceof ApiError
+          ? e.message
+          : e instanceof Error
+            ? e.message
+            : "Could not load papers";
+      setPapersError(msg);
+      setPapers([]);
+    } finally {
+      setPapersLoading(false);
     }
   }, [projectId]);
 
+  // Refetch on project switch *and* whenever the background fetcher reports
+  // a new paper count, so the table mirrors the progress bar live.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadPapers();
-  }, [loadPapers]);
+  }, [loadPapers, progress?.papers_fetched, progress?.status]);
 
-  const loadAnnotations = async (paperId: number) => {
-    try {
-      const data = await api.annotations.list(paperId);
-      setAnnotations(data);
-    } catch {
-      /* empty */
+  useEffect(() => {
+    if (!projectId || search.trim().length < 3) {
+      setHits([]);
+      return;
     }
-  };
+    const handle = window.setTimeout(() => {
+      void api.library
+        .search(projectId, search.trim())
+        .then(setHits)
+        .catch(() => setHits([]));
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [projectId, search]);
 
   const openPaper = (paper: Paper) => {
-    setSelectedPaper(paper);
-    loadAnnotations(paper.id);
+    router.push(`/papers/${paper.id}`);
   };
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -96,23 +103,22 @@ export function ResultsView({ projectId }: ResultsViewProps) {
     }
   };
 
-  const handleAddAnnotation = async () => {
-    if (!selectedPaper) return;
+  const handleImport = async () => {
+    if (!projectId) return;
+    const url = importUrl.trim();
+    if (!url) return;
+    setImporting(true);
+    setImportError(null);
     try {
-      await api.annotations.create(selectedPaper.id, newAnnotation);
-      setNewAnnotation({ text: "", tag: "", comment: "", highlight_color: "yellow" });
-      loadAnnotations(selectedPaper.id);
-    } catch {
-      /* empty */
-    }
-  };
-
-  const handleDeleteAnnotation = async (id: number) => {
-    try {
-      await api.annotations.delete(id);
-      if (selectedPaper) loadAnnotations(selectedPaper.id);
-    } catch {
-      /* empty */
+      await api.papers.importFromUrl(projectId, url);
+      setImportUrl("");
+      await loadPapers();
+    } catch (e) {
+      const msg =
+        e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Import failed";
+      setImportError(msg);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -144,17 +150,33 @@ export function ResultsView({ projectId }: ResultsViewProps) {
 
   if (!projectId) {
     return (
-      <div className="flex-1 flex items-center justify-center text-muted-foreground">
-        Start a research query to see results here.
+      <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-muted-foreground">
+        Start a research query to see fetched papers here.
       </div>
     );
   }
 
   return (
-    <div className="flex-1 flex flex-col p-6">
+    <div className="flex min-h-0 flex-1 flex-col p-6">
+      {progress &&
+      (progress.status === "processing" ||
+        progress.status === "pending" ||
+        (progress.papers_target > 0 && progress.papers_fetched < progress.papers_target)) ? (
+        <FetchProgressBar progress={progress} />
+      ) : null}
+
       <div className="flex items-center justify-between mb-6">
         <h2 className="text-xl font-semibold">All Publications</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void loadPapers()}
+            disabled={papersLoading}
+          >
+            <RefreshCw className={`mr-1 h-4 w-4 ${papersLoading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
           <Button variant="outline" size="sm" onClick={() => document.getElementById("file-upload")?.click()}>
             <Upload className="h-4 w-4 mr-1" />
             Upload
@@ -167,11 +189,44 @@ export function ResultsView({ projectId }: ResultsViewProps) {
         </div>
       </div>
 
+      <div className="mb-4 rounded-lg border bg-card/50 p-3">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
+          <Link2 className="h-3.5 w-3.5" />
+          Import a paper by arXiv URL/ID or PDF link — the assistant will analyze it end-to-end.
+        </div>
+        <div className="flex gap-2">
+          <Input
+            value={importUrl}
+            onChange={(e) => setImportUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void handleImport();
+              }
+            }}
+            placeholder="https://arxiv.org/abs/2103.00020  ·  2401.12345  ·  https://example.org/paper.pdf"
+            disabled={importing || !projectId}
+            className="flex-1"
+          />
+          <Button onClick={handleImport} disabled={importing || !importUrl.trim() || !projectId}>
+            {importing ? (
+              <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+            ) : (
+              <Wand2 className="h-4 w-4 mr-1" />
+            )}
+            Import & Analyze
+          </Button>
+        </div>
+        {importError ? (
+          <div className="mt-2 text-xs text-destructive">{importError}</div>
+        ) : null}
+      </div>
+
       <div className="flex gap-3 mb-4">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search papers..."
+            placeholder="Search indexed text..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9"
@@ -192,15 +247,47 @@ export function ResultsView({ projectId }: ResultsViewProps) {
         </div>
       </div>
 
-      <div className="border rounded-lg flex-1 overflow-hidden">
+      {hits.length > 0 ? (
+        <div className="mb-4 rounded-lg border bg-card">
+          {hits.map((hit) => (
+            <button
+              key={`${hit.passage_id}-${hit.page}`}
+              type="button"
+              className="flex w-full flex-col gap-1 border-b px-4 py-3 text-left last:border-b-0 hover:bg-muted/40"
+              onClick={() => router.push(`/papers/${hit.paper_id}?page=${hit.page}`)}
+            >
+              <span className="text-sm font-medium">{hit.title}</span>
+              <span className="text-xs text-muted-foreground">
+                Page {hit.page} · {hit.why}
+              </span>
+              <span className="text-sm">{hit.excerpt}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {papersError ? (
+        <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {papersError}{" "}
+          <button
+            type="button"
+            className="font-medium underline underline-offset-4 hover:no-underline"
+            onClick={() => void loadPapers()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead className="w-[40%]">Title</TableHead>
               <TableHead>Authors</TableHead>
               <TableHead>Source</TableHead>
-              <TableHead>Category</TableHead>
-              <TableHead className="w-[80px]">Actions</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="w-[120px]">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -214,117 +301,128 @@ export function ResultsView({ projectId }: ResultsViewProps) {
                 <TableCell>
                   <Badge variant="secondary" className="capitalize">{paper.source}</Badge>
                 </TableCell>
-                <TableCell className="text-sm">{paper.category || "—"}</TableCell>
                 <TableCell>
-                  {paper.url && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        window.open(paper.url, "_blank");
-                      }}
+                  <div className="flex flex-col gap-1">
+                    <AnalysisPill status={paper.analysis_status} />
+                    {paper.ingest_status ? (
+                      <span className="text-[11px] text-muted-foreground">{paper.ingest_status}</span>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-1">
+                    <Link
+                      href={`/papers/${paper.id}`}
+                      className={cn(
+                        buttonVariants({ variant: "ghost", size: "icon" }),
+                        "h-7 w-7",
+                      )}
+                      title="Open in Deep Read"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </Button>
-                  )}
+                      <Telescope className="h-3.5 w-3.5" />
+                    </Link>
+                    {paper.url && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7"
+                        title="Open source"
+                        onClick={() => window.open(paper.url, "_blank")}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
             {filteredPapers.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                  {papers.length === 0 ? "No papers found. Run a research query first." : "No papers match your filters."}
+                <TableCell colSpan={5} className="py-12 text-center text-muted-foreground">
+                  {papersLoading ? (
+                    "Loading papers…"
+                  ) : papers.length === 0 ? (
+                    <>
+                      No papers yet. The fetch can take a moment — use <strong>Refresh</strong> above, or reopen
+                      this project from the sidebar once the run finishes.
+                    </>
+                  ) : (
+                    "No papers match your filters."
+                  )}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </div>
+    </div>
+  );
+}
 
-      <Dialog open={!!selectedPaper} onOpenChange={() => setSelectedPaper(null)}>
-        <DialogContent className="max-w-3xl max-h-[80vh]">
-          {selectedPaper && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="text-lg">{selectedPaper.title}</DialogTitle>
-                <p className="text-sm text-muted-foreground">
-                  {selectedPaper.authors.join(", ")}
-                </p>
-              </DialogHeader>
-              <ScrollArea className="max-h-[50vh]">
-                <div className="space-y-4 pr-4">
-                  <div>
-                    <h4 className="text-sm font-medium mb-1">Abstract</h4>
-                    <p className="text-sm text-muted-foreground">{selectedPaper.abstract || "No abstract available."}</p>
-                  </div>
+function AnalysisPill({ status }: { status?: string }) {
+  if (!status || status === "pending")
+    return (
+      <Badge variant="outline" className="text-[10px]">Queued</Badge>
+    );
+  if (status === "analyzing")
+    return (
+      <Badge variant="outline" className="gap-1 text-[10px] border-primary/40 text-primary">
+        <Loader2 className="h-2.5 w-2.5 animate-spin" /> Analyzing
+      </Badge>
+    );
+  if (status === "ready")
+    return (
+      <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-700 dark:text-emerald-400">
+        Ready
+      </Badge>
+    );
+  if (status === "partial")
+    return (
+      <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-700 dark:text-amber-300">
+        Partial
+      </Badge>
+    );
+  return (
+    <Badge variant="outline" className="text-[10px] border-destructive/40 text-destructive">
+      Failed
+    </Badge>
+  );
+}
 
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <h4 className="text-sm font-medium">Annotations</h4>
-                    </div>
-                    <div className="space-y-2 mb-3">
-                      {annotations.map((ann) => {
-                        const color = HIGHLIGHT_COLORS.find((c) => c.value === ann.highlight_color);
-                        return (
-                          <div key={ann.id} className={`p-2 rounded border text-sm ${color?.className || ""}`}>
-                            <div className="flex justify-between">
-                              <Badge variant="outline" className="text-xs">{ann.tag || ann.highlight_color}</Badge>
-                              <Button variant="ghost" size="icon" className="h-5 w-5" onClick={() => handleDeleteAnnotation(ann.id)}>
-                                <X className="h-3 w-3" />
-                              </Button>
-                            </div>
-                            {ann.text && <p className="mt-1">{ann.text}</p>}
-                            {ann.comment && <p className="mt-1 italic">{ann.comment}</p>}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="space-y-2 border rounded-lg p-3">
-                      <div className="flex gap-2">
-                        {HIGHLIGHT_COLORS.map((c) => (
-                          <Button
-                            key={c.value}
-                            variant={newAnnotation.highlight_color === c.value ? "default" : "outline"}
-                            size="sm"
-                            onClick={() => setNewAnnotation((prev) => ({ ...prev, highlight_color: c.value as "yellow" | "blue" | "green" | "red" }))}
-                            className="text-xs"
-                          >
-                            {c.label}
-                          </Button>
-                        ))}
-                      </div>
-                      <Input
-                        placeholder="Tag (e.g. Theorem, New Benchmark)"
-                        value={newAnnotation.tag}
-                        onChange={(e) => setNewAnnotation((prev) => ({ ...prev, tag: e.target.value }))}
-                      />
-                      <Textarea
-                        placeholder="Highlighted text"
-                        value={newAnnotation.text}
-                        onChange={(e) => setNewAnnotation((prev) => ({ ...prev, text: e.target.value }))}
-                        rows={2}
-                      />
-                      <Textarea
-                        placeholder="Your comment"
-                        value={newAnnotation.comment}
-                        onChange={(e) => setNewAnnotation((prev) => ({ ...prev, comment: e.target.value }))}
-                        rows={2}
-                      />
-                      <Button size="sm" onClick={handleAddAnnotation}>
-                        <MessageSquarePlus className="h-3.5 w-3.5 mr-1" />
-                        Add Annotation
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </ScrollArea>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+function FetchProgressBar({ progress }: { progress: ResearchProgress }) {
+  const target = Math.max(progress.papers_target || 1, 1);
+  const fetched = progress.papers_fetched ?? 0;
+  const percent = Math.min(100, Math.round((fetched / target) * 100));
+  const done = progress.status === "completed";
+  return (
+    <div className="mb-5 rounded-lg border border-primary/30 bg-primary/[0.04] p-4">
+      <div className="flex items-center gap-3">
+        {done ? (
+          <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
+            Done — {fetched} papers fetched
+          </span>
+        ) : (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            <span className="text-sm font-medium">Fetching papers…</span>
+          </>
+        )}
+        <span className="ml-auto font-mono text-xs text-muted-foreground">
+          {fetched} / {target} · {percent}%
+        </span>
+      </div>
+      <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          className={`h-full transition-[width] duration-500 ${
+            done ? "bg-emerald-500" : "bg-primary"
+          }`}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <p className="mt-2 text-[11px] text-muted-foreground">
+        Papers stream in from arXiv, Semantic Scholar, IEEE and Hugging Face Daily Papers — they
+        appear in the table below as they arrive. Indexing happens after fetching is done.
+      </p>
     </div>
   );
 }

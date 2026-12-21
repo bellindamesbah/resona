@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from sqlalchemy import select
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import Paper
 from app.schemas import PaperResponse
-from app.services.paper_processor import extract_text_from_pdf, parse_bibtex
+from app.services import indexer, library
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
@@ -30,36 +30,31 @@ async def get_paper(paper_id: int, db: AsyncSession = Depends(get_db)):
 @router.post("/upload", response_model=list[PaperResponse])
 async def upload_paper(
     project_id: int,
+    background: BackgroundTasks,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ):
     content = await file.read()
     filename = file.filename or ""
-    papers = []
+    papers: list[Paper] = []
 
-    if filename.endswith(".pdf"):
-        text = extract_text_from_pdf(content)
-        title = filename.replace(".pdf", "")
-        paper = Paper(
-            project_id=project_id,
-            title=title,
-            source="upload",
-            raw_content=text,
-        )
-        db.add(paper)
-        papers.append(paper)
-    elif filename.endswith(".bib"):
-        entries = parse_bibtex(content.decode("utf-8", errors="ignore"))
-        for entry in entries:
-            paper = Paper(project_id=project_id, **entry)
-            db.add(paper)
-            papers.append(paper)
+    if filename.lower().endswith(".pdf"):
+        try:
+            result = await library.ingest_pdf(db, project_id, filename, content)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Project not found")
+        papers.append(result.paper)
+    elif filename.lower().endswith(".bib"):
+        try:
+            papers = await library.ingest_bibtex(
+                db, project_id, content.decode("utf-8", errors="ignore")
+            )
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Project not found")
     else:
         raise HTTPException(status_code=400, detail="Unsupported file type. Use .pdf or .bib")
 
-    await db.commit()
-    for p in papers:
-        await db.refresh(p)
+    background.add_task(indexer.index_papers, [p.id for p in papers])
     return papers
 
 
@@ -69,6 +64,7 @@ async def delete_paper(paper_id: int, db: AsyncSession = Depends(get_db)):
     paper = result.scalar_one_or_none()
     if not paper:
         raise HTTPException(status_code=404, detail="Paper not found")
+    await db.execute(text("DELETE FROM passage_fts WHERE paper_id = :paper_id"), {"paper_id": paper_id})
     await db.delete(paper)
     await db.commit()
     return {"ok": True}

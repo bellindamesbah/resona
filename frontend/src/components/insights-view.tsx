@@ -77,14 +77,14 @@ export function InsightsView({ projectId }: InsightsViewProps) {
 
   if (!projectId) {
     return (
-      <div className="flex-1 flex items-center justify-center text-muted-foreground">
+      <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
         Start a research query to generate insights.
       </div>
     );
   }
 
   return (
-    <div className="flex-1 flex flex-col p-6">
+    <div className="flex min-h-0 flex-1 flex-col p-6">
       <div className="flex items-center justify-between mb-6">
         <h2 className="text-xl font-semibold">AI-Generated Insights</h2>
         <Button onClick={generateAll} disabled={batchLoading || papers.length === 0}>
@@ -93,7 +93,7 @@ export function InsightsView({ projectId }: InsightsViewProps) {
         </Button>
       </div>
 
-      <ScrollArea className="flex-1">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-4 max-w-3xl">
           {papers.map((paper) => {
             const insight = insights.get(paper.id);

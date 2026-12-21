@@ -1,77 +1,75 @@
 # Resona
 
-Open-source AI research assistant. Fetches, organizes, annotates, and analyzes academic papers using local LLMs via Ollama.
+Resona is a local-first research workspace. Import PDFs and BibTeX, search the indexed text, and open a match on the original page. The default install does not call a hosted model and does not send papers off the machine.
+
+## What works
+
+- Project-scoped paper library with content-addressed PDF storage
+- Duplicate detection by SHA-256
+- BibTeX records, including metadata-only entries with no full text
+- SQLite FTS5 search, including exact phrases
+- PDF reader that opens the matching page
+- Optional provider settings for Ollama, OpenAI, Anthropic, Google Gemini, and Kimi
+
+Ask currently searches papers already imported into the project. It does not write an AI answer. Live discovery, the multi-agent research run, manuscript audit, and exports are not implemented yet.
 
 ## Prerequisites
 
-- Python 3.11+
+- Python 3.14
 - Node.js 20+
-- [Ollama](https://ollama.com) running locally with a model pulled (e.g. `ollama pull llama3`)
 
-## Backend Setup
+Ollama is optional. Local library search works without it.
+
+## Setup
 
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python3.14 -m venv .venv
+source .venv/bin/activate
 pip install -e .
-```
 
-### Configuration
-
-Create `backend/.env` (optional):
-
-```
-RESONA_OLLAMA_MODEL=llama3
-RESONA_SEMANTIC_SCHOLAR_API_KEY=your_key_here
-RESONA_IEEE_API_KEY=your_key_here
-```
-
-### Run
-
-```bash
-cd backend
-uvicorn app.main:app --reload --port 8000
-```
-
-API docs available at `http://localhost:8000/docs`.
-
-## Frontend Setup
-
-```bash
-cd frontend
+cd ../frontend
 npm install
 ```
 
-### Run
+Copy `backend/.env.example` to `backend/.env` only if you want to override defaults. Do not commit `.env` or `.resona-runtime.json`.
+
+## Run
+
+From the repository root:
+
+```bash
+make dev
+```
+
+Or start each process yourself:
+
+```bash
+cd backend
+source .venv/bin/activate
+uvicorn app.main:app --reload --port 8000
+```
 
 ```bash
 cd frontend
 npm run dev
 ```
 
-Open `http://localhost:3000`.
+Open `http://localhost:3000`. The API is `http://localhost:8000`. API docs are at `http://localhost:8000/docs`.
 
-## How It Works
+## Test
 
-1. **Chat** — Describe your research area. Resona extracts keywords via Ollama and fetches papers from ArXiv, Semantic Scholar, and IEEE Xplore.
-2. **Results** — Browse, filter, and upload papers. Click any paper to read its abstract and add annotations with color-coded highlights.
-3. **Insights** — Generate AI summaries per paper: key contributions, mathematical insights, benchmarks, and open challenges.
-4. **Knowledge Graph** — Build an interactive concept map linking ideas across your paper collection.
+```bash
+make test
+```
 
-## API Endpoints
+The library tests use synthetic fixtures only. Those documents are invented for software checks and are not research papers.
 
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/api/research` | Submit research query |
-| POST | `/api/research/{id}/clarify` | Answer clarification questions |
-| GET | `/api/research/{id}` | Get project details |
-| GET | `/api/papers?project_id=X` | List papers |
-| POST | `/api/papers/upload` | Upload PDF or BibTeX |
-| POST | `/api/papers/{id}/annotations` | Create annotation |
-| POST | `/api/papers/{id}/insights` | Generate AI insights |
-| GET | `/api/projects/{id}/graph` | Get knowledge graph |
-| POST | `/api/projects/{id}/graph/generate` | Generate knowledge graph |
+## Configuration
+
+Settings use the `RESONA_` prefix. See [`backend/README.md`](backend/README.md) and [`backend/.env.example`](backend/.env.example).
+
+Hosted providers stay unused until you choose one in Preferences and save a key. Runtime overrides are stored locally as `.resona-runtime.json`.
 
 ## License
 
